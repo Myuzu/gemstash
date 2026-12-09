@@ -17,6 +17,8 @@ module Gemstash
         else
           Gemstash::Backfiller.new.run
         end
+      rescue Gemstash::Backfiller::Failed => e
+        raise Gemstash::CLI::Error.new(@cli, e.message)
       end
 
     private

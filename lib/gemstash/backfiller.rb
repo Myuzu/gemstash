@@ -7,6 +7,8 @@ module Gemstash
   class Backfiller
     include Gemstash::Env::Helper
 
+    class Failed < StandardError; end
+
     attr_reader :db
 
     def initialize
@@ -14,29 +16,19 @@ module Gemstash
     end
 
     def run
-      if backfills.any?
-        puts "Running #{backfills.count} backfills..."
-      else
+      pending = backfills.all
+      if pending.empty?
         puts "No backfills to run."
         return
       end
 
-      backfills.each do |record|
-        backfill_runner = Backfiller.const_get(record.backfill_class).new(db, storage)
-
-        affected_rows = backfill_runner.records.count
-        backfill_runner.run
-
-        backfill_runner.mark_completed(affected_rows: affected_rows)
-      end
+      puts "Running #{pending.size} backfills..."
+      pending.each {|record| run_specific_backfill(record) }
     end
 
     def run_specific_backfill(backfill_record)
       backfill_runner = Backfiller.const_get(backfill_record.backfill_class).new(db, storage)
-
-      affected_rows = backfill_runner.records.count
-      backfill_runner.run
-
+      affected_rows = backfill_runner.run
       backfill_record.update(completed_at: Time.now, affected_rows: affected_rows)
     end
 
@@ -69,33 +61,24 @@ module Gemstash
       end
 
       def run
+        pending = records
         puts "Running backfill: #{self.class.name}"
-        puts "Records: #{records.count}"
+        puts "Records: #{pending.count}"
 
+        completed_rows = 0
         failed_rows = 0
-        records.each do |record|
-          puts "#{record.class.name}##{record.id}..."
-          begin
-            backfill(record)
-          rescue StandardError => e
-            puts "Error backfilling #{record.class.name}##{record.id}"
-            puts e.message
-            puts e.backtrace.join("\n")
-            failed_rows += 1
-          end
+        pending.each do |record|
+          backfill(record)
+          completed_rows += 1
+        rescue StandardError => e
+          puts "Error backfilling #{record.class.name}##{record.id}: #{e.message}"
+          failed_rows += 1
         end
 
-        if failed_rows > 0
-          puts "Backfill failed for #{failed_rows} rows!"
-          puts "Review the output and run the backfill again to fix the errors."
-          puts "If you get this error again, please file an issue at https://github.com/rubygems/gemstash/issues with the output of this backfill."
-        end
+        raise Failed, "Backfill failed for #{failed_rows} row(s). Fix the errors and retry." if failed_rows > 0
 
         puts "Done!"
-      end
-
-      def mark_completed(affected_rows: 0)
-        backfill_record.update(completed_at: Time.now, affected_rows: affected_rows)
+        completed_rows
       end
 
       def backfill(record)

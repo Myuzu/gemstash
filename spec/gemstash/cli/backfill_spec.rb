@@ -4,8 +4,9 @@ require "spec_helper"
 
 RSpec.describe Gemstash::CLI::Backfill do
   before do
-    # Don't let the environment change, else we get a separate test db
-    allow(Gemstash::Env).to receive(:current=).and_return(nil)
+    # Keep the existing test database connection during CLI preparation.
+    allow(Gemstash::Env).to receive(:current=)
+    allow(Gemstash::Env.current).to receive(:config=)
   end
 
   let(:cli) do
@@ -29,6 +30,14 @@ RSpec.describe Gemstash::CLI::Backfill do
       expect(Gemstash::Backfiller).to receive(:new).and_return(backfiller)
       expect(backfiller).to receive(:run)
       subject.run
+    end
+
+    it "reports a failed backfill as a command error" do
+      backfiller = double("backfiller")
+      allow(Gemstash::Backfiller).to receive(:new).and_return(backfiller)
+      allow(backfiller).to receive(:run).and_raise(Gemstash::Backfiller::Failed, "Backfill failed")
+
+      expect { subject.run }.to raise_error(Gemstash::CLI::Error, "Backfill failed")
     end
   end
 
